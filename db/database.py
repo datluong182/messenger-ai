@@ -1,6 +1,6 @@
 import json
 import uuid
-import aiosqlite
+import asyncpg
 from datetime import datetime
 from typing import Optional
 
@@ -32,56 +32,70 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 """
 
+_pool: Optional[asyncpg.Pool] = None
+
+
+async def get_pool() -> asyncpg.Pool:
+    global _pool
+    if _pool is None:
+        _pool = await asyncpg.create_pool(DATABASE_URL)
+    return _pool
+
 
 async def init_db():
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        await db.execute(CREATE_CONVERSATIONS)
-        await db.execute(CREATE_BOOKINGS)
-        await db.commit()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(CREATE_CONVERSATIONS)
+        await conn.execute(CREATE_BOOKINGS)
 
 
 # ── Conversation ──────────────────────────────────────────────────────────────
 
 async def get_conversation(sender_id: str) -> Conversation:
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        async with db.execute(
-            "SELECT sender_id, history, state, updated_at FROM conversations WHERE sender_id = ?",
-            (sender_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                return Conversation(
-                    sender_id=row[0],
-                    history=json.loads(row[1]),
-                    state=row[2],
-                    updated_at=row[3],
-                )
-            return Conversation(sender_id=sender_id)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT sender_id, history, state, updated_at FROM conversations WHERE sender_id = $1",
+            sender_id,
+        )
+        if row:
+            return Conversation(
+                sender_id=row["sender_id"],
+                history=json.loads(row["history"]),
+                state=row["state"],
+                updated_at=row["updated_at"],
+            )
+        return Conversation(sender_id=sender_id)
 
 
 async def save_conversation(conv: Conversation):
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        await db.execute(
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
             """
             INSERT INTO conversations (sender_id, history, state, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(sender_id) DO UPDATE SET
-                history    = excluded.history,
-                state      = excluded.state,
-                updated_at = excluded.updated_at
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (sender_id) DO UPDATE SET
+                history    = EXCLUDED.history,
+                state      = EXCLUDED.state,
+                updated_at = EXCLUDED.updated_at
             """,
-            (conv.sender_id, json.dumps(conv.history, ensure_ascii=False), conv.state, datetime.utcnow().isoformat()),
+            conv.sender_id,
+            json.dumps(conv.history, ensure_ascii=False),
+            conv.state,
+            datetime.utcnow().isoformat(),
         )
-        await db.commit()
 
 
 async def set_conversation_state(sender_id: str, state: str):
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        await db.execute(
-            "UPDATE conversations SET state = ?, updated_at = ? WHERE sender_id = ?",
-            (state, datetime.utcnow().isoformat(), sender_id),
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE conversations SET state = $1, updated_at = $2 WHERE sender_id = $3",
+            state,
+            datetime.utcnow().isoformat(),
+            sender_id,
         )
-        await db.commit()
 
 
 # ── Bookings ──────────────────────────────────────────────────────────────────
@@ -97,16 +111,16 @@ async def create_booking(
 ) -> Booking:
     booking_id = "BK" + uuid.uuid4().hex[:8].upper()
     now = datetime.utcnow().isoformat()
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        await db.execute(
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
             """
             INSERT INTO bookings
                 (id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9)
             """,
-            (booking_id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, now),
+            booking_id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, now,
         )
-        await db.commit()
     return Booking(
         id=booking_id,
         sender_id=sender_id,
@@ -121,52 +135,60 @@ async def create_booking(
 
 
 async def get_booking(booking_code: str) -> Optional[Booking]:
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        async with db.execute(
-            "SELECT id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, confirmation_link, created_at FROM bookings WHERE id = ?",
-            (booking_code,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            if not row:
-                return None
-            return Booking(
-                id=row[0], sender_id=row[1], guest_name=row[2], phone=row[3],
-                email=row[4], checkin_date=row[5], checkout_date=row[6],
-                room_type=row[7], status=row[8], confirmation_link=row[9], created_at=row[10],
-            )
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, confirmation_link, created_at FROM bookings WHERE id = $1",
+            booking_code,
+        )
+        if not row:
+            return None
+        return Booking(
+            id=row["id"], sender_id=row["sender_id"], guest_name=row["guest_name"],
+            phone=row["phone"], email=row["email"], checkin_date=row["checkin_date"],
+            checkout_date=row["checkout_date"], room_type=row["room_type"],
+            status=row["status"], confirmation_link=row["confirmation_link"],
+            created_at=row["created_at"],
+        )
 
 
 async def set_confirmation_link(booking_id: str, link: str):
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        await db.execute(
-            "UPDATE bookings SET confirmation_link = ?, status = 'pending' WHERE id = ?",
-            (link, booking_id),
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE bookings SET confirmation_link = $1, status = 'pending' WHERE id = $2",
+            link, booking_id,
         )
-        await db.commit()
 
 
 async def confirm_booking(booking_id: str):
-    async with aiosqlite.connect(DATABASE_URL) as db:
-        await db.execute(
-            "UPDATE bookings SET status = 'confirmed' WHERE id = ?",
-            (booking_id,),
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE bookings SET status = 'confirmed' WHERE id = $1",
+            booking_id,
         )
-        await db.commit()
 
 
 async def list_bookings(status: Optional[str] = None) -> list[Booking]:
-    async with aiosqlite.connect(DATABASE_URL) as db:
+    pool = await get_pool()
+    async with pool.acquire() as conn:
         if status:
-            query = "SELECT id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, confirmation_link, created_at FROM bookings WHERE status = ? ORDER BY created_at DESC"
-            params = (status,)
+            rows = await conn.fetch(
+                "SELECT id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, confirmation_link, created_at FROM bookings WHERE status = $1 ORDER BY created_at DESC",
+                status,
+            )
         else:
-            query = "SELECT id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, confirmation_link, created_at FROM bookings ORDER BY created_at DESC"
-            params = ()
-        async with db.execute(query, params) as cursor:
-            rows = await cursor.fetchall()
-            return [
-                Booking(id=r[0], sender_id=r[1], guest_name=r[2], phone=r[3],
-                        email=r[4], checkin_date=r[5], checkout_date=r[6],
-                        room_type=r[7], status=r[8], confirmation_link=r[9], created_at=r[10])
-                for r in rows
-            ]
+            rows = await conn.fetch(
+                "SELECT id, sender_id, guest_name, phone, email, checkin_date, checkout_date, room_type, status, confirmation_link, created_at FROM bookings ORDER BY created_at DESC"
+            )
+        return [
+            Booking(
+                id=r["id"], sender_id=r["sender_id"], guest_name=r["guest_name"],
+                phone=r["phone"], email=r["email"], checkin_date=r["checkin_date"],
+                checkout_date=r["checkout_date"], room_type=r["room_type"],
+                status=r["status"], confirmation_link=r["confirmation_link"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
