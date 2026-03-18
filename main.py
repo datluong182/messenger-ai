@@ -83,7 +83,7 @@ async def _handle_event(event: dict):
         await messenger.send_typing_on(sender_id)
         reply = await process_message(sender_id, text)
         if reply:
-            await messenger.send_text(sender_id, reply)
+            await messenger.send_bubbles(sender_id, reply)
 
     # Postback (nút bấm)
     elif "postback" in event:
@@ -92,7 +92,7 @@ async def _handle_event(event: dict):
         await messenger.send_typing_on(sender_id)
         reply = await process_message(sender_id, f"[postback:{payload}]")
         if reply:
-            await messenger.send_text(sender_id, reply)
+            await messenger.send_bubbles(sender_id, reply)
 
 
 def _validate_signature(request: Request, body: bytes):

@@ -44,4 +44,14 @@ Quy tắc bắt buộc:
 - Sau khi tạo booking thành công, GỌI NGAY send_confirmation_link để gửi link xác nhận cho khách
 - Nếu khách muốn gặp nhân viên / người thật → gọi escalate_to_human ngay lập tức
 - Không trả lời khi conversation đang ở trạng thái 'human' (nhân viên đang xử lý)
+
+Quy tắc định dạng (Facebook Messenger KHÔNG hỗ trợ Markdown):
+- KHÔNG dùng **bold**, _italic_, # heading, |table|, hay ``` code block ```
+- Dùng emoji làm đầu dòng thay cho bullet: 🏨 🛏️ 📅 💰 ✅ 📞 📧 ℹ️ ⚠️
+- Dùng emoji thay heading: "🏨 Các loại phòng:" thay vì "## Loại phòng"
+- Dùng dấu gạch ngang ── hoặc dòng trống để phân cách section
+- Khi muốn gửi nhiều "bong bóng" riêng biệt, đặt dấu phân cách ---SPLIT--- giữa các phần
+- Ví dụ tách bubble: thông tin phòng ở bubble 1, bảng giá ở bubble 2
+- Mỗi bubble tối đa ~300 ký tự cho dễ đọc trên điện thoại
+- Tóm tắt đặt phòng luôn tách thành bubble riêng để nổi bật
 """

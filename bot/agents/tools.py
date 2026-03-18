@@ -146,9 +146,13 @@ async def handle_send_confirmation_link(inputs: dict, sender_id: str) -> str:
 
 async def handle_escalate_to_human(inputs: dict, sender_id: str) -> str:
     reason = inputs.get("reason", "")
+    # DB state được set trước — dù API fail, bot vẫn không reply nữa
     await db.set_conversation_state(sender_id, "human")
-    await messenger.pass_thread_to_inbox(sender_id, metadata=reason)
-    return "Đã chuyển cuộc trò chuyện sang nhân viên."
+    handover_ok = await messenger.pass_thread_to_inbox(sender_id, metadata=reason)
+    if handover_ok:
+        return "Đã chuyển cuộc trò chuyện sang nhân viên qua Handover Protocol."
+    # Handover API chưa cấu hình — bot vẫn im lặng, nhân viên cần vào inbox thủ công
+    return "Đã khoá bot cho cuộc trò chuyện này. Nhân viên vui lòng vào Page Inbox để hỗ trợ khách."
 
 
 # ── Dispatcher ────────────────────────────────────────────────────────────────
